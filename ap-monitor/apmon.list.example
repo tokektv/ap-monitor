@@ -1,0 +1,7 @@
+# Contoh daftar Access Point untuk /etc/apmon.list
+# Format: IP|Nama AP
+# Salin ke router: cp apmon.list.example /etc/apmon.list
+192.168.12.11|AP-01
+192.168.12.12|AP-02
+192.168.12.13|AP-03
+192.168.12.14|AP-04
