@@ -1,0 +1,48 @@
+VPN_ZONE="vpn"
+VPN_SRC_IP="10.147.18.39"
+AP_SUBNET="192.168.11.0/24"
+ALIAS_IP="192.168.11.1"
+
+if ! awk '/^config[ \t]+/{f=($2=="zone")} f{print}' /etc/config/firewall | grep -qE "name[ \t]+['\"]?${VPN_ZONE}['\"]?[ \t]*$"; then
+    echo "[GAGAL] Zone '${VPN_ZONE}' tidak ditemukan di /etc/config/firewall."
+else
+    BACKUP="/root/backup_firewall_vpn_$(date +%Y%m%d_%H%M%S)"
+    cp -f /etc/config/firewall "$BACKUP"
+
+    uci set firewall.allow_vpn_ap=rule
+    uci set firewall.allow_vpn_ap.name='Allow-VPN-To-AP'
+    uci set firewall.allow_vpn_ap.family='ipv4'
+    uci set firewall.allow_vpn_ap.src="$VPN_ZONE"
+    uci set firewall.allow_vpn_ap.dest='lan'
+    uci set firewall.allow_vpn_ap.proto='all'
+    uci set firewall.allow_vpn_ap.src_ip="$VPN_SRC_IP"
+    uci set firewall.allow_vpn_ap.dest_ip="$AP_SUBNET"
+    uci set firewall.allow_vpn_ap.target='ACCEPT'
+
+    if [ "$VPN_ZONE" = "lan" ]; then
+        ALLOW_POS=$(awk '/^config[ \t]+/{idx++} /^[ \t]*option[ \t]+name[ \t]+.*Allow-VPN-To-AP/{print idx-1; exit}' /etc/config/firewall)
+        BLOCK_POS=$(awk '/^config[ \t]+/{idx++} /^[ \t]*option[ \t]+name[ \t]+.*Block-Clients-To-AP-Web/{print idx-1; exit}' /etc/config/firewall)
+        if [ -n "$BLOCK_POS" ] && { [ -z "$ALLOW_POS" ] || [ "$ALLOW_POS" -gt "$BLOCK_POS" ]; }; then
+            uci reorder firewall.allow_vpn_ap="$BLOCK_POS"
+        fi
+    fi
+
+    uci set firewall.snat_vpn_ap=nat
+    uci set firewall.snat_vpn_ap.name='SNAT-VPN-To-AP'
+    uci set firewall.snat_vpn_ap.family='ipv4'
+    uci set firewall.snat_vpn_ap.src='lan'
+    uci set firewall.snat_vpn_ap.proto='all'
+    uci set firewall.snat_vpn_ap.src_ip="$VPN_SRC_IP"
+    uci set firewall.snat_vpn_ap.dest_ip="$AP_SUBNET"
+    uci set firewall.snat_vpn_ap.target='SNAT'
+    uci set firewall.snat_vpn_ap.snat_ip="$ALIAS_IP"
+
+    if uci commit firewall && fw4 check; then
+        fw4 reload
+        echo "[OK] Rule VPN ke AP aktif. Backup: $BACKUP"
+    else
+        cp -f "$BACKUP" /etc/config/firewall
+        uci revert firewall 2>/dev/null || true
+        echo "[GAGAL] Validasi fw4 gagal, konfigurasi dikembalikan dari $BACKUP"
+    fi
+fi
